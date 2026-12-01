@@ -1,0 +1,19 @@
+# dsh bundle patch: inserts this plugin into a profile's layer stack.
+- insert:
+    - id: qwen-catalog-sync
+      name: 'dsh-qwen-catalog-sync'
+      config:
+        # 留空 = 自动发现：把 profile 里「配了 apiKeyEnv 且已有 models 列表」的 provider 都同步。
+        # 想只同步某一个，就像下面这样显式写一条：
+        # targets:
+        #   - settingsNs: llm-pi-ai
+        #     provider: qwen-token-plan-cn
+        #     apiKeyEnv: QWEN_TOKEN_PLAN_CN_API_KEY
+        #     # 目录里没有的新模型拿它兜底容量（不配就继承 profile 默认）
+        #     modelDefaults:
+        #       contextWindow: 1000000
+        #       maxTokens: 131072
+        targets: []
+        # 0 = 只在点按钮/调工具时手动跑；给分钟数 = 定时自动登记
+        autoSyncMinutes: 0
+        autoSyncDelaySeconds: 120

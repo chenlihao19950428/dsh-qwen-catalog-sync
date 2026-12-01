@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "模型目录刷新",
+    "description": "向上游 provider 的 /models 拉一次模型清单，把本地配置里还没有的模型登记进来。默认只预览，apply 后写回 profile 配置并热生效，不用重启宿主；非对话模型（图片/视频生成）会被一次探活请求筛掉。",
+    "detail": "docs/DETAIL.md"
+  }
+}

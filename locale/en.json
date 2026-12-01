@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Model catalog refresh",
+    "description": "Ask a provider endpoint for its model list and register models the local configuration does not know yet. Dry run by default; applying writes the profile configuration and takes effect without a restart. Non-chat models are skipped by a probe request.",
+    "detail": "docs/DETAIL.md"
+  }
+}

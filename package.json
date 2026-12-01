@@ -1,0 +1,64 @@
+{
+  "name": "dsh-qwen-catalog-sync",
+  "version": "0.3.0",
+  "description": "Refresh the Qwen Token Plan (and any OpenAI-compatible llm-pi-ai provider) model catalog from its /models endpoint and write new models into the DSH profile config, live — plus a Web panel for catalog refresh and host restart. 让上游新模型自己出现在 DSH 的模型选择器里。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "qwen",
+    "qwen-token-plan",
+    "token-plan",
+    "model-catalog",
+    "llm"
+  ],
+  "license": "MIT",
+  "author": "clh",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "web-ui.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=0.1.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chenlihao19950428/dsh-qwen-catalog-sync.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chenlihao19950428/dsh-qwen-catalog-sync/issues"
+  },
+  "homepage": "https://github.com/chenlihao19950428/dsh-qwen-catalog-sync#readme",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}
