@@ -541,11 +541,10 @@ export function apply(ctx, config) {
             schema: {
               type: 'object',
               additionalProperties: false,
-              required: ['ok', 'dryRun', 'targets'],
               properties: {
-                ok: { type: 'boolean' },
-                dryRun: { type: 'boolean' },
-                targets: {},
+                ok: { type: 'boolean', required: true },
+                dryRun: { type: 'boolean', required: true },
+                targets: { type: 'array', required: true, items: { type: 'object', additionalProperties: true } },
                 error: { type: 'string' },
               },
             },
