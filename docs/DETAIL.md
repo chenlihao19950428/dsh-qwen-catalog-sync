@@ -20,10 +20,11 @@
 
 ## Web 面板
 
-不用找 agent：DSH Web 左侧栏会多一个「维护」入口（`main` 面板 + `sidebar.panellist` 行），里面两张卡：
+不用找 agent：DSH Web 左侧栏会多一个「模型目录」入口（`main` 面板 + `sidebar.panellist` 行），里面一张卡：
 
-- **模型目录**：显示每个 target 本地已登记多少个模型（可展开看 id），「检查是否有新模型」（dry run）和「刷新模型目录」（写回配置，热生效）两个按钮，结果显示成几行可读的文本。
-- **宿主重启**：显示当前 pid / 运行时长 / 可执行文件路径 / 上一次重启结果，「重启宿主」按钮走的是与 `self_restart` 相同的 `dsh-restart-planner` 路径（两段式确认，防误点），排程后页面每 2 秒探活，宿主回来时自动重连并刷新。
+- 显示每个 target 本地已登记多少个模型（可展开看 id）；
+- 「检查是否有新模型」（dry run）和「刷新模型目录」（写回配置，热生效）两个按钮；
+- 结果显示成几行可读的文本；写入成功后会提示「选择器若未更新，重开一次或刷新页面」。
 
 宿主侧路由（`web-ui.js`，仅本机回环可用，走宿主 `connection` 准入闸）：
 
@@ -31,11 +32,15 @@
 | --- | --- | --- |
 | GET | `/dsh-qwen-catalog/status` | 宿主 pid/uptime + 各 target 的本地模型 id |
 | POST | `/dsh-qwen-catalog/sync` | `{apply, prune, provider}` → 跑一次同步，返回与工具相同的报告 |
-| GET | `/dsh-qwen-catalog/restart` | `collectStatus()` 摘要（pid、计划、上次结果、待执行排程） |
-| POST | `/dsh-qwen-catalog/restart/schedule` | 排程重启（面板用 3 秒延迟，不注入 resume） |
-| POST | `/dsh-qwen-catalog/restart/cancel` | 撤销尚未执行的排程 |
 
 面板用 `currentColor` + `color-mix()` 着色，自动跟随深浅色主题，没有额外主题变量依赖。
+
+### 为什么面板会「显示成功但选择器没变」
+
+写配置是热的：`settings/document-updated` 由 `@deepseek-ai/dsh-settings` 的 reconciler 在 raw 变化时
+emit，模型选择器的客户端监听它后调 `catalog.refresh()`。但**已经渲染出来的选择器菜单**是 React 树里的旧快照；
+再叠加上 pi-ai 的 `ModelCatalogDirectory.load()` 在 ready 状态会直接回缓存（只有 `refresh()`/`invalidate()` 才重取），
+所以最稳的验证方式是关掉重开一次选择器，或刷新页面。0.4.0 面板在成功写入后直接提示这一点，避免误判为「没生效」。
 
 ## 参数
 
@@ -64,3 +69,5 @@ config:
 - 只写「探测得到的字段」，探不到的留空走默认值，不猜容量；`contextWindow` / `maxTokens` 如需固定，请在写回后手工补。
 - 密钥走 `ctx.credentials.resolve(apiKeyEnv)`（管理凭据 > 环境变量），不落盘、不打印；宿主进程环境里的旧 key 失效时也能用，因为凭据里的才是权威值。
 - 端点全部 `max_tokens=1`，一次同步的成本约等于几十个 token。
+- **不重启宿主**：0.4.0 起不再依赖 `dsh-restart-planner`。旧版（≤0.3.x）的面板曾挂一个「宿主重启」卡，
+  在没装该包的 profile 里会报 `Cannot find module 'dsh-restart-planner/core'`；需要重启时请用宿主的 `self_restart`。
