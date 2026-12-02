@@ -44,17 +44,6 @@ window.__ModuleLoader__.load({
       return value;
     }
 
-    function compact(seconds) {
-      const total = Math.max(0, Math.round(Number(seconds) || 0));
-      const day = Math.floor(total / 86400);
-      const hour = Math.floor((total % 86400) / 3600);
-      const minute = Math.floor((total % 3600) / 60);
-      if (day > 0) return `${day} 天 ${hour} 小时`;
-      if (hour > 0) return `${hour} 小时 ${minute} 分`;
-      if (minute > 0) return `${minute} 分`;
-      return `${total} 秒`;
-    }
-
     const css = `
       .mcs-root { max-width: 880px; margin: 0 auto; padding: 28px 24px 64px; color: inherit; font-family: var(--font-sans, inherit); }
       .mcs-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 4px; }
@@ -71,11 +60,9 @@ window.__ModuleLoader__.load({
       .mcs-btn:disabled { opacity: .45; cursor: default; }
       .mcs-btn-primary { background: #3b82f6; border-color: #3b82f6; color: #fff; }
       .mcs-btn-primary:hover:not(:disabled) { background: #2f6fe0; }
-      .mcs-btn-danger { border-color: color-mix(in srgb, #ef4444 55%, transparent); color: #ef4444; }
-      .mcs-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, #ef4444 10%, transparent); }
       .mcs-pill { display: inline-block; font-size: 11.5px; padding: 3px 8px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); opacity: .85; }
       .mcs-ok { color: #16a34a; }
-      .mcs-warn { color: #d97706; }
+      .mcs-hint { color: #2563eb; }
       .mcs-err { color: #dc2626; }
       .mcs-pre { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word;
         background: color-mix(in srgb, currentColor 5%, transparent); font-family: var(--font-mono, ui-monospace, monospace); }
@@ -162,6 +149,9 @@ window.__ModuleLoader__.load({
       };
 
       const targets = status?.targets ?? [];
+      const appliedChanged = (result?.targets ?? []).some(
+        (row) => row.applied === true && (row.added?.length ?? 0) + (row.pruned?.length ?? 0) > 0,
+      );
       return h(
         Card,
         {
@@ -211,154 +201,14 @@ window.__ModuleLoader__.load({
           h('button', { className: 'mcs-btn', disabled: busy !== '', onClick: () => void loadStatus() }, '重新读取'),
         ),
         error !== '' ? h('p', { className: 'mcs-meta mcs-err' }, error) : null,
+        appliedChanged
+          ? h(
+              'p',
+              { className: 'mcs-meta mcs-hint' },
+              '已写回 profile 配置并热生效。如果模型选择器里暂时还没出现，关掉再打开一次选择器菜单，或刷新本页。',
+            )
+          : null,
         result !== null ? h('pre', { className: 'mcs-pre' }, syncLines(result).join('\n')) : null,
-      );
-    }
-
-    function RestartCard() {
-      const [info, setInfo] = React.useState(null);
-      const [busy, setBusy] = React.useState(false);
-      const [error, setError] = React.useState('');
-      const [confirming, setConfirming] = React.useState(false);
-      const [phase, setPhase] = React.useState('idle');
-      const timer = React.useRef(null);
-
-      const load = React.useCallback(async () => {
-        setBusy(true);
-        setError('');
-        try {
-          const value = await call('/restart');
-          if (value.ok !== true) setError(value.error ?? '读取重启状态失败');
-          else setInfo(value);
-        } catch (err) {
-          setError(String(err?.message ?? err));
-        } finally {
-          setBusy(false);
-        }
-      }, []);
-
-      React.useEffect(() => {
-        void load();
-        return () => {
-          if (timer.current !== null) clearInterval(timer.current);
-        };
-      }, [load]);
-
-      // 排程之后每 2 秒探一次：宿主回来时页面会自动重载，没回来就一直转。
-      const watch = () => {
-        if (timer.current !== null) clearInterval(timer.current);
-        timer.current = setInterval(async () => {
-          try {
-            const value = await call('/status');
-            if (value.ok === true) {
-              clearInterval(timer.current);
-              timer.current = null;
-              setPhase('back');
-              setTimeout(() => window.location.reload(), 1200);
-            }
-          } catch {
-            /* 宿主正在停机，连接失败是正常的 */
-          }
-        }, 2000);
-      };
-
-      const schedule = async () => {
-        setConfirming(false);
-        setBusy(true);
-        setError('');
-        try {
-          const value = await call('/restart/schedule', { method: 'POST', body: { delaySeconds: 3 } });
-          if (value.ok !== true) setError(value.error ?? '排程失败');
-          else {
-            setPhase('scheduled');
-            watch();
-          }
-        } catch (err) {
-          setError(String(err?.message ?? err));
-        } finally {
-          setBusy(false);
-        }
-      };
-
-      const cancel = async () => {
-        setBusy(true);
-        try {
-          const value = await call('/restart/cancel', { method: 'POST', body: {} });
-          if (value.ok === true) {
-            setPhase('idle');
-            if (timer.current !== null) clearInterval(timer.current);
-            timer.current = null;
-            await load();
-          } else setError(value.error ?? '撤销失败');
-        } catch (err) {
-          setError(String(err?.message ?? err));
-        } finally {
-          setBusy(false);
-        }
-      };
-
-      const pending = info?.pending ?? null;
-      const scheduling = phase === 'scheduled' || phase === 'restarting' || pending?.state === 'running';
-      return h(
-        Card,
-        {
-          title: '宿主重启',
-          aside: h('span', { className: 'mcs-pill' }, 'self_restart'),
-        },
-        h(
-          'p',
-          { className: 'mcs-meta' },
-          '装/升级插件、改了宿主代码之后需要重启。点这里跟 agent 用 self_restart 是同一条路径：先排程，约 3 秒后由独立 helper 停进程，systemd 拉回来，页面自动重连。',
-        ),
-        info === null
-          ? h('p', { className: 'mcs-meta' }, busy ? '读取中…' : '暂无状态')
-          : h(
-              'div',
-              { className: 'mcs-meta' },
-              h('div', null, `当前进程 pid ${info.self?.pid ?? '?'}，已运行 ${compact(info.self?.uptimeSeconds)}`),
-              h('div', { className: 'mcs-code' }, info.self?.execPath ?? ''),
-              info.plan
-                ? h('div', null, `重启会结束 ${info.plan.killList?.length ?? 0} 个进程，用 systemd 拉回来`)
-                : info.planError
-                  ? h('div', { className: 'mcs-warn' }, `体检失败：${info.planError}`)
-                  : null,
-              info.last
-                ? h('div', null, `上一次：${info.last.result ?? info.last.state ?? '未知'} · ${info.last.finishedAt ?? info.last.requestedAt ?? ''}`)
-                : h('div', null, '还没有重启记录'),
-            ),
-        pending !== null && pending.state === 'running'
-          ? h('p', { className: 'mcs-meta mcs-warn' }, `排程 ${pending.id} 待执行（延迟 ${pending.delaySeconds ?? '?'} 秒）`)
-          : null,
-        phase === 'scheduled'
-          ? h('p', { className: 'mcs-meta mcs-ok' }, '已排程，约 3 秒后重启；页面会自动重新连上。')
-          : null,
-        phase === 'back'
-          ? h('p', { className: 'mcs-meta mcs-ok' }, '宿主已回来，正在刷新页面…')
-          : null,
-        h(
-          'div',
-          { className: 'mcs-row' },
-          h(
-            'button',
-            {
-              className: `mcs-btn ${confirming ? 'mcs-btn-danger' : 'mcs-btn-primary'}`,
-              disabled: busy || scheduling,
-              onClick: () => {
-                if (confirming) void schedule();
-                else {
-                  setConfirming(true);
-                  setTimeout(() => setConfirming(false), 4000);
-                }
-              },
-            },
-            scheduling ? '重启中…' : confirming ? '确认重启？再点一次' : '重启宿主',
-          ),
-          pending !== null && pending.state === 'running'
-            ? h('button', { className: 'mcs-btn', disabled: busy, onClick: () => void cancel() }, '撤销排程')
-            : null,
-          h('button', { className: 'mcs-btn', disabled: busy, onClick: () => void load() }, busy ? '读取中…' : '刷新状态'),
-        ),
-        error !== '' ? h('p', { className: 'mcs-meta mcs-err' }, error) : null,
       );
     }
 
@@ -367,10 +217,9 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'mcs-root' },
         h('style', null, css),
-        h('div', { className: 'mcs-head' }, h('h1', { className: 'mcs-title' }, '维护')),
-        h('p', { className: 'mcs-sub' }, '模型目录刷新与宿主重启，点一下就好，不用再找 agent 代劳。'),
+        h('div', { className: 'mcs-head' }, h('h1', { className: 'mcs-title' }, '模型目录')),
+        h('p', { className: 'mcs-sub' }, '刷新 Qwen Token Plan 的模型目录。点一下就好，不用再找 agent 代劳。'),
         h(CatalogCard, null),
-        h(RestartCard, null),
       );
     }
 
@@ -383,7 +232,7 @@ window.__ModuleLoader__.load({
         );
         const offNav = ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(
-            { name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => '维护' },
+            { name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => '模型目录' },
             MaintenanceIcon,
           ),
         );

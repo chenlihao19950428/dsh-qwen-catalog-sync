@@ -1,29 +1,25 @@
 /**
  * dsh-qwen-catalog-sync — Web 面板的宿主半身
  *
- * 浏览器里那块面板只有一件事要做：把「刷新模型目录」和「重启宿主」变成按钮。
- * 按钮背后是这里的四条路由 —— 它们跟工具走同一套实现（syncTarget / restart-planner
- * 的 core.js），所以面板、工具、CLI 三条路的语义一致，不会各写一份。
+ * 浏览器里那块面板只有一件事要做：把「刷新模型目录」变成一个按钮。
+ * 按钮背后是这里的两条路由 —— 它们跟工具走同一套实现（runSync），
+ * 所以面板和工具两条路的语义一致，不会各写一份。
  *
  * 为什么自己注册 HTTP 路由而不是用 ctx.remote：remote 只暴露核心服务的方法，
  * 插件的自定义能力没有 RPC 出口；webServer.register 是宿主公开的扩展点。
  *
+ * 这个包不负责重启宿主。装/升级插件确实需要重启时，用宿主自带的
+ * self_restart；不要在这里再挂一份重启实现（旧版本曾因此多出一个
+ * 对 dsh-restart-planner 的运行时依赖，包没装就整张卡片报错）。
+ *
  * @module dsh-qwen-catalog-sync/web-ui
  */
-
-import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 /** 面板调用的接口前缀。 */
 const PREFIX = '/dsh-qwen-catalog';
 
-/** 请求体上限：四个字段的小 JSON，64KB 足够，也挡住误发的大包。 */
+/** 请求体上限：两个布尔加一个 provider 名，64KB 足够，也挡住误发的大包。 */
 const MAX_BODY_BYTES = 64 * 1024;
-
-/** 一次 UI 触发的重启最多等多久让端口回来（helper 自己还有 healthSeconds）。 */
-const UI_RESTART = { delaySeconds: 3, quietSeconds: 1, maxWaitSeconds: 30 };
 
 function sendJson(response, status, value) {
   const body = JSON.stringify(value);
@@ -55,7 +51,7 @@ async function readJsonBody(request) {
  *
  * dsh web 的 `connection` 服务带 `requestRejection`：它就是宿主自己 API 用的那道
  * 门（token / cookie / Origin / Host）。拿不到这个服务时（老宿主）退回只认
- * loopback + 同源，绝不放行一个来源不明的 POST —— 这些路由能重启进程。
+ * loopback + 同源，绝不放行一个来源不明的 POST —— 这些路由能改 profile 配置。
  */
 function rejectionOf(ctx, request) {
   const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined;
@@ -84,41 +80,6 @@ function rejectionOf(ctx, request) {
   return undefined;
 }
 
-/** profile 目录：patch 文件所在目录（settings 的 documentPath）。 */
-function profileDirOf(ctx) {
-  const documentPath = ctx?.settings?.documentPath;
-  if (typeof documentPath === 'string' && documentPath !== '') return dirname(documentPath);
-  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh');
-  return join(home, 'profiles', 'web');
-}
-
-/** 懒加载 dsh-restart-planner 的宿主实现（它装在 profile 的 node_modules 里）。 */
-let plannerCache;
-async function restartPlanner(ctx) {
-  if (plannerCache !== undefined) return plannerCache;
-  const dir = profileDirOf(ctx);
-  const require = createRequire(join(dir, 'package.json'));
-  const corePath = require.resolve('dsh-restart-planner/core');
-  const planPath = require.resolve('dsh-restart-planner/plan');
-  const [core, plan] = await Promise.all([
-    import(pathToFileURL(corePath).href),
-    import(pathToFileURL(planPath).href),
-  ]);
-  plannerCache = { core, plan };
-  return plannerCache;
-}
-
-/** restart-planner 的公共选项：状态目录、会话根、体检地址、调用方 pid。 */
-function plannerOptions(ctx, plan, port) {
-  return {
-    stateDir: plan.resolveStateDir(process.env, homedir()),
-    sessionRoot: plan.resolveSessionRoot(process.env, homedir()),
-    healthUrl: `http://127.0.0.1:${port}/`,
-    callerPid: process.pid,
-    config: { ...plan.DEFAULTS },
-  };
-}
-
 /** 本地已登记的模型 id（只读，给面板显示"本地 N 个"）。 */
 function localModels(ctx, settingsNs, provider) {
   try {
@@ -144,7 +105,6 @@ export function mountWebUi(ctx, runSync, targets) {
   ctx.inject(['webServer'], (scope) => {
     const server = scope.webServer;
     if (server === undefined || typeof server.register !== 'function') return;
-    const port = () => server.port ?? Number(process.env.PORT ?? 0);
 
     /** 每条路由都先过准入，再看方法。 */
     const wrap = (method, handler) => async (request, response) => {
@@ -192,58 +152,6 @@ export function mountWebUi(ctx, runSync, targets) {
             prune: body.prune === true,
             provider: typeof body.provider === 'string' && body.provider.trim() !== '' ? body.provider.trim() : undefined,
           });
-        }),
-      },
-      {
-        kind: 'exact',
-        path: `${PREFIX}/restart`,
-        handler: wrap('GET', async () => {
-          const { core, plan } = await restartPlanner(ctx);
-          const status = await core.collectStatus(plannerOptions(ctx, plan, port()));
-          return {
-            ok: true,
-            self: status.self,
-            plan: status.plan ?? null,
-            planError: status.planError ?? null,
-            pending: status.pending ?? null,
-            last: status.last ?? null,
-            stateDir: status.stateDir,
-          };
-        }),
-      },
-      {
-        kind: 'exact',
-        path: `${PREFIX}/restart/schedule`,
-        handler: wrap('POST', async (request) => {
-          const body = await readJsonBody(request);
-          const delay = Number.isFinite(Number(body.delaySeconds)) ? Math.max(0, Math.round(Number(body.delaySeconds))) : UI_RESTART.delaySeconds;
-          const { core, plan } = await restartPlanner(ctx);
-          const result = await core.scheduleRestart({
-            ...plannerOptions(ctx, plan, port()),
-            schedule: {
-              delaySeconds: delay,
-              quietSeconds: UI_RESTART.quietSeconds,
-              maxWaitSeconds: UI_RESTART.maxWaitSeconds,
-              reason: typeof body.reason === 'string' ? body.reason : 'Web 面板手动重启',
-            },
-            dryRun: body.dryRun === true,
-          });
-          return {
-            ok: true,
-            id: result.id,
-            helperPid: result.helperPid ?? null,
-            schedule: result.schedule ?? null,
-            plan: result.plan ?? null,
-          };
-        }),
-      },
-      {
-        kind: 'exact',
-        path: `${PREFIX}/restart/cancel`,
-        handler: wrap('POST', async () => {
-          const { core, plan } = await restartPlanner(ctx);
-          const result = await core.cancelPending(plannerOptions(ctx, plan, port()));
-          return { ok: result.ok === true, ...result };
         }),
       },
     ];

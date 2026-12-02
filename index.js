@@ -507,7 +507,7 @@ export function apply(ctx, config) {
     };
   };
 
-  // Web 面板：把「刷新模型目录」「重启宿主」做成按钮（headless 宿主没有 webServer，自动跳过）。
+  // Web 面板：把「刷新模型目录」做成按钮（headless 宿主没有 webServer，自动跳过）。
   mountWebUi(ctx, runSync, targetsOf);
 
   const disposers = [];
